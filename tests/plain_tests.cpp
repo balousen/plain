@@ -614,6 +614,7 @@ private slots:
         const QString path = dir.filePath("linked.conf"), other = dir.filePath("other.conf");
         const QByteArray old = QByteArray("old line\n").repeated(2000);
         write(path, old);
+        QVERIFY(::chmod(QFile::encodeName(path).constData(), 02755) == 0);
         QVERIFY(::link(QFile::encodeName(path).constData(), QFile::encodeName(other).constData()) == 0);
         QTextDocument text;
         Document doc;
@@ -634,9 +635,12 @@ private slots:
         QVERIFY(!saved);
         QCOMPARE(doc.problem(), QString("SaveFailed"));
         QCOMPARE(read(path), old);
+        QCOMPARE(mode(path), 02755);
         QVERIFY(doc.modified());
 
-        QVERIFY(doc.save() || doc.overwriteInPlace());
+        QVERIFY(!doc.save());
+        QCOMPARE(doc.problem(), QString("NeedsInPlace"));
+        QVERIFY(doc.overwriteInPlace());
         QCOMPARE(read(other), QByteArray("new line\n").repeated(4000));
     }
 
@@ -723,6 +727,21 @@ private slots:
         QFile::setPermissions(dir.filePath("sealed"), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     }
 
+    void saveAsRefusesAnInPlaceWriteToAPipe()
+    {
+        QTemporaryDir dir;
+        const QByteArray pipe = QFile::encodeName(dir.filePath("pipe"));
+        QVERIFY(::mkfifo(pipe.constData(), 0600) == 0);
+        QVERIFY(::link(pipe.constData(), QFile::encodeName(dir.filePath("other")).constData()) == 0);
+        QTextDocument text;
+        Document doc;
+        doc.attachDocument(&text);
+        append(&text, "mine");
+        QVERIFY(!doc.saveAsUrl(QUrl::fromLocalFile(dir.filePath("pipe"))));
+        QCOMPARE(doc.problem(), QString("SaveFailed"));
+        QVERIFY(doc.modified());
+    }
+
     // A refused file leaves the editor empty; Save As over it, which the
     // dialog suggests, would truncate it.
     void saveAsNeedsAFileToSave()
@@ -792,6 +811,11 @@ private slots:
         QVERIFY(!doc.save());
         QCOMPARE(doc.problem(), QString("NeedsInPlace"));
         QVERIFY(doc.overwriteInPlace());
+        QCOMPARE(mode(path), 02755);
+
+        text.setPlainText("short");
+        QVERIFY(doc.overwriteInPlace());
+        QCOMPARE(read(path), QByteArray("short"));
         QCOMPARE(mode(path), 02755);
     }
 
