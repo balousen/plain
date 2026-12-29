@@ -688,9 +688,20 @@ bool Document::write(const QString &target, bool inPlace, const QString &display
         struct stat before;
         const bool known = ::stat(QFile::encodeName(target).constData(), &before) == 0;
         QFile file(target);
-        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) || file.write(bytes) != bytes.size()
-            || !file.flush()) {
+        if (!file.open(QIODevice::ReadWrite | QIODevice::Unbuffered)) {
             setProblem(Problem::SaveFailed, file.errorString());
+            return false;
+        }
+        // Emptying the file first would lose it when the new text doesn't fit
+        // on the disk, so it's written over and cut to size last. The part
+        // written before that failed has its space, and takes the old text back.
+        const QByteArray old = file.readAll();
+        if (!file.seek(0) || file.write(bytes) != bytes.size() || !file.resize(bytes.size())) {
+            setProblem(Problem::SaveFailed, file.errorString());
+            const qint64 written = file.pos();
+            if (file.seek(0))
+                file.write(old.first(qMin<qint64>(written, old.size())));
+            file.resize(old.size());
             return false;
         }
         if (::fsync(file.handle()) != 0) {
